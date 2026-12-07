@@ -47,12 +47,13 @@
 
 ### macOS 端（2026-12-07 部署）
 
-- 桌面端为 dmg 安装版 `/Applications/DeepSeek Harness.app`，**v0.2.2-rc.5**（2026-12-07 升级，用户已在其他设备验证）；本机无 `bin/`（win-x64 产物不跨机同步）、无独立 `dsh` CLI、app 内不解包 CLI——插件装 profile 直接改 profile 的 `package.json` + 用 app 自带 pnpm 安装。
+- 桌面端为 dmg 安装版 `/Applications/DeepSeek Harness.app`，**v0.2.2-rc.5**（2026-12-07 升级，用户已在其他设备验证）；本机无 `bin/`（win-x64 产物不跨机同步）。app 内有 CLI：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`（shell 脚本，自带 node/pnpm 调度）——但 **desktop profile 被 Electron 独占管理**，CLI 对它只报错 "managed exclusively by the Electron application"；`--dump-config-schema`（配 `--profile web`）可打印 patch 的 JSON Schema，是查配置字段的权威来源。桌面端模型/插件配置直接改 profile 文件（见下）。
 - Harness home = `~/.dsh`，桌面端 profile = `~/.dsh/profiles/desktop`（pnpm 工程，`nodeLinker: hoisted`）；用户数据 `~/.dsh/bot/`（ds-bot）与 `~/.dsh/integrations/dsh-im/`（dsh-im）随重装自动保留。
 - 本机 node v26.9.0 / pnpm 12.21.0，但 profile 安装用 **app 自带 runtime**：`~/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/{node,pnpm}`（pnpm 11.28.5，与锁文件版本一致，避免系统 pnpm 12 改锁格式）。
 - 两插件已按本地 link 安装：profile `dependencies` 用 **`link:` 协议**指向本仓 `plugins/dsh-im` 与 `plugins/DS-Bot/ds-bot`（真符号链接，改源码重启即生效）；npm ci 用 npmmirror。`ds-bot-link`（可选）本机未装。
 - `plugin-operations/operations.jsonl` 只记 GUI 安装/启停操作，**启动激活不写它**；验证激活看运行时痕迹（`~/.dsh/bot/state.lock`、`~/.dsh/integrations/dsh-im/*.sqlite-shm` 的 mtime）。
 - 小坑：dsh-im 依赖 `@tencent-connect/qqbot-nodejs` 是 ESM-only exports，CJS `require.resolve` 探测会误报缺失，实际文件在即可。
+- 模型配置在 `~/.dsh/profiles/desktop/cordis.patch.yml` 的 `llm-pi-ai` 段（2026-12-08 加 GLM-5.4 并默认化，`reasoningEffort: max`）。patch 层 schema 要点：provider 需声明 **`api: openai-completions`**（compat 键按协议归属校验，缺了会报 "no model on the route speaks a protocol"）；模型条目档位字段是 **`reasoningEfforts`**（level→API 值映射；`thinkingLevelMap` 是加载后内部名，patch 里写了无效）；compat 可用键以 schema 为准（`zaiToolStream` 不是）。ZAI key 在 `~/.dsh/.credentials.yaml` 的 `refs.ZAI_CODING_CN_API_KEY`。
 
 ## 迭代约定
 
