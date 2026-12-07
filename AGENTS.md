@@ -45,6 +45,15 @@
 - 内存 30.6GB；Host bundle 打包需大量 commit 内存，与大内存程序并存时会 OOM（exit 0xC0000409）
 - `dsh/apps/desktop/.env.windows`：本地未签名打包配置（git 忽略），勿提交勿删除
 
+### macOS 端（2026-12-07 部署）
+
+- 桌面端为 dmg 安装版 `/Applications/DeepSeek Harness.app`，**v0.2.2-rc.5**（2026-12-07 升级，用户已在其他设备验证）；本机无 `bin/`（win-x64 产物不跨机同步）、无独立 `dsh` CLI、app 内不解包 CLI——插件装 profile 直接改 profile 的 `package.json` + 用 app 自带 pnpm 安装。
+- Harness home = `~/.dsh`，桌面端 profile = `~/.dsh/profiles/desktop`（pnpm 工程，`nodeLinker: hoisted`）；用户数据 `~/.dsh/bot/`（ds-bot）与 `~/.dsh/integrations/dsh-im/`（dsh-im）随重装自动保留。
+- 本机 node v26.9.0 / pnpm 12.21.0，但 profile 安装用 **app 自带 runtime**：`~/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/{node,pnpm}`（pnpm 11.28.5，与锁文件版本一致，避免系统 pnpm 12 改锁格式）。
+- 两插件已按本地 link 安装：profile `dependencies` 用 **`link:` 协议**指向本仓 `plugins/dsh-im` 与 `plugins/DS-Bot/ds-bot`（真符号链接，改源码重启即生效）；npm ci 用 npmmirror。`ds-bot-link`（可选）本机未装。
+- `plugin-operations/operations.jsonl` 只记 GUI 安装/启停操作，**启动激活不写它**；验证激活看运行时痕迹（`~/.dsh/bot/state.lock`、`~/.dsh/integrations/dsh-im/*.sqlite-shm` 的 mtime）。
+- 小坑：dsh-im 依赖 `@tencent-connect/qqbot-nodejs` 是 ESM-only exports，CJS `require.resolve` 探测会误报缺失，实际文件在即可。
+
 ## 迭代约定
 
 1. dsh 以 **release tag 为基线**：`stable` 从 tag 创建；升级 = fetch 新 tag → `git switch -C stable refs/tags/<新tag>` → 超仓 `git add dsh` 更新 gitlink → 超仓提交推送。**gitlink 只能指向上游可达的提交**——确需本地修补 dsh 时（如打包门禁修复），在 `stable` 上本地提交并在此记录 hash，gitlink 仍钉在上游 tag 提交。插件为源码快照，没有"跟上游升级"概念，大改直接在本仓提交。
