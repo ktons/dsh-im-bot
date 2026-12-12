@@ -321,7 +321,7 @@ function publicBotEntry(entry) {
     conversationDirectory: normalizeConversationDirectory(source.conversationDirectory),
     conversationDirectoryOverride: normalizeConversationDirectory(source.conversationDirectoryOverride),
     groupResponseMode: normalizeFeishuGroupResponseMode(source.groupResponseMode),
-    mentionTopicReply: source.mentionTopicReply !== false,
+    mentionTopicReply: source.mentionTopicReply === true,
     stepPush: source.stepPush === true,
     stepPushMode: normalizeFeishuStepPushMode(source.stepPushMode),
     stepCardPanels: normalizeFeishuStepCardPanels(source.stepCardPanels),
