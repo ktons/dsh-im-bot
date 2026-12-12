@@ -706,12 +706,12 @@ export class FeishuHarnessBridge {
   #botOpenId;
   #groupResponseMode;
   /**
-   * When true (the default), a question addressed to the bot opens a Feishu
-   * topic of its own — in groups and in direct chats alike — and the answer
-   * stays inside it. Turning it off keeps every question in the chat's main
-   * session and answers it in the main feed.
+   * When true, a question addressed to the bot opens a Feishu topic of its
+   * own — in groups and in direct chats alike — and the answer stays inside
+   * it. Off by default: every question stays in the chat's main session and
+   * is answered directly in the main feed.
    */
-  #mentionTopicReply = true;
+  #mentionTopicReply = false;
   /** When true, streaming turns push tool calls and interim notes as discrete messages. */
   #stepPush = false;
   /** Step push presentation: discrete posts, a CardKit card, or native live CoT. */
@@ -791,7 +791,7 @@ export class FeishuHarnessBridge {
     appId,
     botOpenId,
     groupResponseMode = FEISHU_GROUP_RESPONSE_MODES.ALL,
-    mentionTopicReply = true,
+    mentionTopicReply = false,
     stepPush = false,
     stepPushMode = FEISHU_STEP_PUSH_MODES.POST,
     stepCardPanels,
@@ -854,7 +854,7 @@ export class FeishuHarnessBridge {
     this.#appId = nonEmptyString(appId);
     this.#botOpenId = nonEmptyString(botOpenId);
     this.#groupResponseMode = normalizeFeishuGroupResponseMode(groupResponseMode);
-    this.#mentionTopicReply = mentionTopicReply !== false;
+    this.#mentionTopicReply = mentionTopicReply === true;
     this.#stepPush = stepPush === true;
     this.#stepPushMode = normalizeFeishuStepPushMode(stepPushMode);
     this.#stepCardPanels = normalizeFeishuStepCardPanels(stepCardPanels);
@@ -995,7 +995,7 @@ export class FeishuHarnessBridge {
   }
 
   setMentionTopicReply(value) {
-    this.#mentionTopicReply = value !== false;
+    this.#mentionTopicReply = value === true;
   }
 
   setStepPush(value) {
