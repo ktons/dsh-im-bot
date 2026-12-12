@@ -8962,8 +8962,8 @@ function directMentionEvent(messageId, text, extra = {}) {
   });
 }
 
-test('a mention in a group opens a topic and registers it (opt-in)', async () => {
-  const { bridge, topics, replies, creates } = topicReplyFixture({ mentionTopicReply: true });
+test('a mention in a group opens a topic and registers it (default on)', async () => {
+  const { bridge, topics, replies, creates } = topicReplyFixture();
   await bridge.accept(groupHelpEvent('om-help-root'));
   await bridge.waitForIdle();
 
@@ -8974,18 +8974,8 @@ test('a mention in a group opens a topic and registers it (opt-in)', async () =>
   assert.deepEqual(topics.get('omt-auto-1'), { rootMessageId: 'om-help-root', chatId: 'oc_group' });
 });
 
-test('a group mention with the shipped default stays in the flat group session', async () => {
-  const { bridge, topics, replies } = topicReplyFixture();
-  await bridge.accept(groupHelpEvent('om-help-default-flat'));
-  await bridge.waitForIdle();
-
-  assert.equal(replies.length, 1);
-  assert.equal(replies[0].data.reply_in_thread, undefined);
-  assert.equal(topics.size, 0);
-});
-
-test('a mention in a direct chat opens a topic and threads the answer (opt-in)', async () => {
-  const { bridge, topics, replies, creates } = topicReplyFixture({ mentionTopicReply: true });
+test('a mention in a direct chat opens a topic and threads the answer (default on)', async () => {
+  const { bridge, topics, replies, creates } = topicReplyFixture();
   await bridge.accept(directMentionEvent('om-help-p2p-root', '/help'));
   await bridge.waitForIdle();
 
@@ -9289,7 +9279,6 @@ test('a topic the reply response does not report is read back and registered', a
     },
     allowedSenderOpenIds: new Set(['ou_user']),
     botOpenId: 'ou_bot',
-    mentionTopicReply: true,
     logger: { info() {}, warn() {}, error() {} },
   });
 

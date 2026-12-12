@@ -27,7 +27,7 @@ function SettingsButton({ children, kind = 'secondary', className = '', ...props
 function groupSettingsFrom(value) {
   return {
     groupResponseMode: normalizeGroupResponseMode(value?.groupResponseMode),
-    mentionTopicReply: value?.mentionTopicReply === true,
+    mentionTopicReply: value?.mentionTopicReply !== false,
     groupMessagePermissionGranted: value?.groupMessagePermissionGranted === true,
   };
 }
@@ -161,7 +161,7 @@ export function GroupResponseModeEditor({
   }, error) : null);
 }
 
-export function MentionTopicReplyEditor({ value = false, disabled = false, onSave }) {
+export function MentionTopicReplyEditor({ value = true, disabled = false, onSave }) {
   const current = value === true ? 'on' : 'off';
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState(null);

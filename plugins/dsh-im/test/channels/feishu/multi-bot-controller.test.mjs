@@ -287,15 +287,15 @@ test('mentionTopicReply persists and reaches the live runtime without reconnecti
   });
   await fx.controller.initialize();
 
-  assert.equal(fx.controller.status().bots[0].mentionTopicReply, false);
+  assert.equal(fx.controller.status().bots[0].mentionTopicReply, true);
   const runtime = fx.runtimes.get(existing.id)[0];
   const topicReplies = [];
   runtime.setMentionTopicReply = (value) => topicReplies.push(value);
-  const updated = await fx.controller.updateMentionTopicReply(existing.id, true);
+  const updated = await fx.controller.updateMentionTopicReply(existing.id, false);
 
-  assert.equal(updated.bots[0].mentionTopicReply, true);
-  assert.equal(fx.configStore.getBot(existing.id).mentionTopicReply, true);
-  assert.deepEqual(topicReplies, [true]);
+  assert.equal(updated.bots[0].mentionTopicReply, false);
+  assert.equal(fx.configStore.getBot(existing.id).mentionTopicReply, false);
+  assert.deepEqual(topicReplies, [false]);
   assert.equal(fx.runtimes.get(existing.id).length, 1);
   await assert.rejects(
     fx.controller.updateMentionTopicReply(existing.id, 'yes'),

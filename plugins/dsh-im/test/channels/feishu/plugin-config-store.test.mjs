@@ -68,7 +68,7 @@ test('PluginConfigStore persists non-secret onboarding facts', async () => {
   assert.equal(store.get(), null);
 });
 
-test('PluginConfigStore defaults mentionTopicReply off and only a literal true turns it on', async () => {
+test('PluginConfigStore defaults mentionTopicReply on and only a literal false turns it off', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-feishu-config-topic-'));
   const path = join(dir, 'config.json');
   const store = await new PluginConfigStore(path).load();
@@ -77,12 +77,12 @@ test('PluginConfigStore defaults mentionTopicReply off and only a literal true t
     appId: 'cli_topic',
     ownerOpenId: 'ou_owner',
     domain: 'feishu',
-    mentionTopicReply: 'yes', // anything but a literal true keeps the default
+    mentionTopicReply: 'no', // anything but a literal false keeps the default
   });
-  assert.equal(store.get().mentionTopicReply, false);
+  assert.equal(store.get().mentionTopicReply, true);
 
-  await store.save({ ...store.get(), mentionTopicReply: true });
-  assert.equal((await new PluginConfigStore(path).load()).get().mentionTopicReply, true);
+  await store.save({ ...store.get(), mentionTopicReply: false });
+  assert.equal((await new PluginConfigStore(path).load()).get().mentionTopicReply, false);
 
   await store.clear();
 });

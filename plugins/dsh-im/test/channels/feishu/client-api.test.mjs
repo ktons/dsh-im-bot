@@ -58,7 +58,7 @@ test('client normalizes multiple independent bots and derives authoritative tota
         state: 'connected',
         connected: false,
         configured: true,
-        mentionTopicReply: 'stale-truthy', // only a literal true turns topics on
+        mentionTopicReply: 'stale-falsy', // only a literal false turns topics off
         stepPush: 'stale-truthy', // must normalize to false
         stepPushMode: 'stale-unknown', // must normalize to the legacy post presentation
         bot: { name: '研发助手', domain: 'lark' },
@@ -78,7 +78,7 @@ test('client normalizes multiple independent bots and derives authoritative tota
   assert.equal(snapshot.bots[0].stepPushMode, 'streaming_card');
   assert.equal(snapshot.bots[0].groupMessagePermissionGranted, true);
   assert.equal(snapshot.bots[1].groupResponseMode, 'mention');
-  assert.equal(snapshot.bots[1].mentionTopicReply, false);
+  assert.equal(snapshot.bots[1].mentionTopicReply, true);
   assert.equal(snapshot.bots[1].stepPush, false);
   assert.equal(snapshot.bots[1].stepPushMode, 'post');
   assert.equal(snapshot.bots[1].groupMessagePermissionGranted, false);

@@ -9612,7 +9612,7 @@ function normalizeBotConnection(value, fallbackBotId) {
     contextEnhancement: normalizeContextEnhancementConfig(value.contextEnhancement),
     ...Object.hasOwn(value, "accessPolicy") ? { accessPolicy: normalizeAccessPolicy(value.accessPolicy) } : {},
     groupResponseMode: normalizeGroupResponseMode(value.groupResponseMode),
-    mentionTopicReply: value.mentionTopicReply === true,
+    mentionTopicReply: value.mentionTopicReply !== false,
     stepPush: value.stepPush === true,
     stepPushMode: normalizeFeishuStepPushMode(value.stepPushMode),
     stepCardPanels: normalizeFeishuStepCardPanels(value.stepCardPanels),
@@ -20116,7 +20116,7 @@ function SettingsButton({ children, kind = "secondary", className = "", ...props
 function groupSettingsFrom(value) {
   return {
     groupResponseMode: normalizeGroupResponseMode(value?.groupResponseMode),
-    mentionTopicReply: value?.mentionTopicReply === true,
+    mentionTopicReply: value?.mentionTopicReply !== false,
     groupMessagePermissionGranted: value?.groupMessagePermissionGranted === true
   };
 }
@@ -20245,7 +20245,7 @@ function GroupResponseModeEditor({
     }, error) : null
   );
 }
-function MentionTopicReplyEditor({ value = false, disabled = false, onSave }) {
+function MentionTopicReplyEditor({ value = true, disabled = false, onSave }) {
   const current = value === true ? "on" : "off";
   const [saving, setSaving] = React34.useState(false);
   const [error, setError] = React34.useState(null);

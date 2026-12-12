@@ -170,7 +170,7 @@ export class FeishuRuntime {
     domain = 'feishu',
     botOpenId,
     groupResponseMode,
-    mentionTopicReply = false,
+    mentionTopicReply = true,
     stepPush = false,
     stepPushMode = 'post',
     stepCardPanels,
@@ -215,7 +215,7 @@ export class FeishuRuntime {
     this.#domain = domain;
     this.#botOpenId = nonEmptyString(botOpenId);
     this.#groupResponseMode = normalizeFeishuGroupResponseMode(groupResponseMode);
-    this.#mentionTopicReply = mentionTopicReply === true;
+    this.#mentionTopicReply = mentionTopicReply !== false;
     this.#stepPush = stepPush === true;
     this.#stepPushMode = normalizeFeishuStepPushMode(stepPushMode);
     this.#stepCardPanels = normalizeFeishuStepCardPanels(stepCardPanels);
@@ -254,7 +254,7 @@ export class FeishuRuntime {
   }
 
   setMentionTopicReply(value) {
-    this.#mentionTopicReply = value === true;
+    this.#mentionTopicReply = value !== false;
     this.#bridge?.setMentionTopicReply(this.#mentionTopicReply);
   }
 
