@@ -739,13 +739,12 @@ test('Discord preserves existing channel and thread addressing before native rou
   assert.equal(unmentionedThread.addressed, false);
 });
 
-test('Discord routes mentioned text and announcement messages into native threads', async () => {
+test('Discord answers mentioned text and announcement messages in the source channel without creating a thread', async () => {
   const botId = '1234567890123456789';
   for (const fixture of [
-    { parentType: 0, threadType: 11, content: 'build the report' },
-    { parentType: 5, threadType: 10, content: 'publish the report' },
+    { parentType: 0, content: 'build the report' },
+    { parentType: 5, content: 'publish the report' },
   ]) {
-    const starts = [];
     const cached = [];
     const message = {
       id: fixture.parentType === 0 ? '111111111111111140' : '111111111111111141',
@@ -762,43 +761,26 @@ test('Discord routes mentioned text and announcement messages into native thread
           assert.equal(channelId, message.channel_id);
           return { id: channelId, type: fixture.parentType };
         },
-        async startThreadFromMessage(options) {
-          starts.push(options);
-          return {
-            id: message.id,
-            type: fixture.threadType,
-            parent_id: message.channel_id,
-            owner_id: botId,
-          };
+        async startThreadFromMessage() {
+          assert.fail('a group mention must not open a new session thread');
         },
       },
       onChannel: (channel) => cached.push(channel.id),
     });
 
-    assert.equal(starts.length, 1);
-    assert.deepEqual({
-      channelId: starts[0].channelId,
-      messageId: starts[0].messageId,
-      name: starts[0].name,
-    }, {
+    assert.equal(route.conversationId, message.channel_id);
+    assert.deepEqual(route.replyTarget, {
       channelId: message.channel_id,
-      messageId: message.id,
-      name: fixture.content,
+      replyToMessageId: message.id,
     });
-    assert.equal(route.conversationId, message.id);
-    assert.deepEqual(route.replyTarget, { channelId: message.id });
     assert.deepEqual(route.reactionTarget, {
       channelId: message.channel_id,
       messageId: message.id,
     });
-    assert.deepEqual(route.conversationRoute, {
-      peerId: message.channel_id,
-      threadId: message.id,
-      managed: true,
-    });
+    assert.deepEqual(route.conversationRoute, { peerId: message.channel_id });
     assert.equal(route.addressed, true);
-    assert.equal(route.requiresMention, false);
-    assert.deepEqual(cached, [message.channel_id, message.id]);
+    assert.equal(route.requiresMention, true);
+    assert.deepEqual(cached, [message.channel_id]);
   }
 });
 
@@ -857,73 +839,7 @@ test('Discord reuses all native thread types and only relaxes mentions for bot-o
   }
 });
 
-test('Discord recovers an already-created thread after an uncertain or duplicate create result', async () => {
-  const botId = '1234567890123456789';
-  const message = {
-    id: '111111111111111150',
-    channel_id: '222222222222222250',
-    guild_id: '444444444444444444',
-    author: { id: '333333333333333333', bot: false },
-    mentions: [{ id: botId }],
-    content: `<@${botId}> recover`,
-  };
-  let starts = 0;
-  const route = await resolveDiscordMessageRoute(message, botId, {
-    channel: { id: message.channel_id, type: 0 },
-    api: {
-      async getChannel({ channelId }) {
-        assert.equal(channelId, message.id);
-        return {
-          id: message.id,
-          type: 11,
-          parent_id: message.channel_id,
-          owner_id: botId,
-        };
-      },
-      async startThreadFromMessage() {
-        starts += 1;
-        const error = new Error('request outcome unknown');
-        error.status = 500;
-        throw error;
-      },
-    },
-  });
-  assert.equal(starts, 1);
-  assert.equal(route.conversationRoute.threadId, message.id);
-  assert.equal(route.conversationRoute.managed, true);
-  assert.deepEqual(route.replyTarget, { channelId: message.id });
-
-  const foreignMessage = {
-    ...message,
-    id: '111111111111111151',
-    content: `<@${botId}> recover foreign thread`,
-  };
-  const foreign = await resolveDiscordMessageRoute(foreignMessage, botId, {
-    channel: { id: foreignMessage.channel_id, type: 0 },
-    api: {
-      async getChannel({ channelId }) {
-        assert.equal(channelId, foreignMessage.id);
-        return {
-          id: foreignMessage.id,
-          type: 11,
-          parent_id: foreignMessage.channel_id,
-          owner_id: '999999999999999999',
-        };
-      },
-      async startThreadFromMessage() {
-        const error = new Error('Thread already exists');
-        error.status = 400;
-        throw error;
-      },
-    },
-  });
-  assert.equal(foreign.addressed, true, 'the explicit source mention still starts this turn');
-  assert.equal(foreign.requiresMention, true);
-  assert.equal(foreign.conversationRoute.managed, false);
-  assert.deepEqual(foreign.replyTarget, { channelId: foreignMessage.id });
-});
-
-test('Discord converges a post-dispatch abort but sends no create request after a pre-dispatch abort', async () => {
+test('Discord converges a post-dispatch abort but sends no lookup after a pre-dispatch abort', async () => {
   const botId = '1234567890123456789';
   const base = {
     channel_id: '222222222222222252',
@@ -952,38 +868,23 @@ test('Discord converges a post-dispatch abort but sends no create request after 
   const after = new AbortController();
   const afterReason = new DOMException('cancelled after dispatch', 'AbortError');
   const message = { ...base, id: '111111111111111153' };
-  let starts = 0;
   let lookups = 0;
-  const recovered = await resolveDiscordMessageRoute(message, botId, {
-    channel: { id: message.channel_id, type: 0 },
+  await assert.rejects(() => resolveDiscordMessageRoute(message, botId, {
     signal: after.signal,
     api: {
-      async startThreadFromMessage() {
-        starts += 1;
+      async getChannel({ channelId, signal }) {
+        lookups += 1;
+        assert.equal(channelId, message.channel_id);
+        assert.equal(signal, after.signal);
         after.abort(afterReason);
         throw afterReason;
       },
-      async getChannel({ channelId, signal }) {
-        lookups += 1;
-        assert.equal(channelId, message.id);
-        assert.notEqual(signal, after.signal);
-        assert.equal(signal.aborted, false);
-        return {
-          id: message.id,
-          type: 11,
-          parent_id: message.channel_id,
-          owner_id: botId,
-        };
-      },
     },
-  });
-  assert.equal(starts, 1);
+  }), (error) => error === afterReason);
   assert.equal(lookups, 1);
-  assert.equal(recovered.conversationId, message.id);
-  assert.equal(recovered.conversationRoute.managed, true);
 });
 
-test('Discord falls back before routing when the parent is unsupported or thread creation is rejected', async () => {
+test('Discord keeps unsupported channels and unknown channels on the source channel routing', async () => {
   const botId = '1234567890123456789';
   const base = {
     guild_id: '444444444444444444',
@@ -1004,68 +905,22 @@ test('Discord falls back before routing when the parent is unsupported or thread
     },
   });
   assert.equal(unsupported.conversationId, '222222222222222260');
-  assert.equal(unsupported.conversationRoute.fallback, 'unsupported-channel');
-  assert.equal(
-    unsupported.replyTarget.notice,
-    '当前频道不支持自动创建 Thread，已直接在当前频道回复。',
-  );
+  assert.deepEqual(unsupported.conversationRoute, { peerId: '222222222222222260' });
+  assert.equal(unsupported.replyTarget.notice, undefined);
 
-  const rejected = await resolveDiscordMessageRoute({
+  await assert.rejects(() => resolveDiscordMessageRoute({
     ...base,
     id: '111111111111111161',
     channel_id: '222222222222222261',
   }, botId, {
-    channel: { id: '222222222222222261', type: 0 },
     api: {
-      async getChannel({ channelId }) {
-        assert.equal(channelId, '111111111111111161');
+      async getChannel() {
         const error = new Error('Unknown Channel');
         error.status = 404;
         throw error;
       },
-      async startThreadFromMessage() {
-        const error = new Error('Missing Permissions');
-        error.status = 403;
-        throw error;
-      },
     },
-  });
-  assert.equal(rejected.conversationId, '222222222222222261');
-  assert.equal(rejected.conversationRoute.fallback, 'thread-create-failed');
-  assert.equal(rejected.replyTarget.notice, '无法创建 Thread，已直接在当前频道回复。');
-});
-
-test('Discord never runs a parent-channel fallback when thread creation remains uncertain', async () => {
-  const botId = '1234567890123456789';
-  const notices = [];
-  const message = {
-    id: '111111111111111162',
-    channel_id: '222222222222222262',
-    guild_id: '444444444444444444',
-    author: { id: '333333333333333333', bot: false },
-    mentions: [{ id: botId }],
-    content: `<@${botId}> uncertain`,
-  };
-  await assert.rejects(() => resolveDiscordMessageRoute(message, botId, {
-    channel: { id: message.channel_id, type: 0 },
-    api: {
-      async startThreadFromMessage() { throw new TypeError('socket reset after dispatch'); },
-      async getChannel({ channelId }) {
-        assert.equal(channelId, message.id);
-        const error = new Error('Unknown Channel');
-        error.status = 404;
-        throw error;
-      },
-      async createMessage(options) {
-        notices.push(options);
-        return { id: '777777777777777773' };
-      },
-    },
-  }), (error) => error.code === 'discord-thread-create-uncertain');
-  assert.equal(notices.length, 1);
-  assert.equal(notices[0].channelId, message.channel_id);
-  assert.equal(notices[0].replyToMessageId, message.id);
-  assert.match(notices[0].content, /结果暂时无法确认/);
+  }), (error) => error?.status === 404);
 });
 
 test('Discord merges a deterministic Thread fallback notice into one delivered answer', async () => {
@@ -1135,7 +990,7 @@ test('Discord bot client exposes cancellable add and remove reaction operations'
   }]);
 });
 
-test('Discord keeps streamed text and result files on the final created Thread target', async () => {
+test('Discord keeps streamed text and result files on the source channel target', async () => {
   const botId = '1234567890123456789';
   const message = {
     id: '111111111111111165',
@@ -1143,20 +998,15 @@ test('Discord keeps streamed text and result files on the final created Thread t
     guild_id: '444444444444444444',
     author: { id: '333333333333333333', bot: false },
     mentions: [{ id: botId }],
-    content: `<@${botId}> deliver in thread`,
+    content: `<@${botId}> deliver in channel`,
   };
   const operations = [];
   const api = {
-    async getChannel() {
-      assert.fail('the cached parent channel must be reused');
+    async getChannel({ channelId }) {
+      return { id: channelId, type: 0 };
     },
     async startThreadFromMessage() {
-      return {
-        id: message.id,
-        type: 11,
-        parent_id: message.channel_id,
-        owner_id: botId,
-      };
+      assert.fail('a group mention must not open a new session thread');
     },
     async createMessage(options) {
       operations.push({ operation: 'create', ...options });
@@ -1181,19 +1031,18 @@ test('Discord keeps streamed text and result files on the final created Thread t
   const client = new DiscordBotClient({ api });
   await client.sendTyping(route.replyTarget);
   const stream = await client.openStream(route.replyTarget);
-  await stream.finish('thread final answer');
+  await stream.finish('channel final answer');
   await client.sendFile(route.replyTarget, {
     fileName: 'result.txt',
-    bytes: Buffer.from('thread result'),
+    bytes: Buffer.from('channel result'),
   });
 
   assert.deepEqual(operations.map(({ operation }) => operation), [
     'typing', 'create', 'edit', 'file',
   ]);
-  assert.equal(operations.every(({ channelId }) => channelId === message.id), true);
-  assert.equal(operations.some(({ channelId }) => channelId === message.channel_id), false);
-  assert.equal(operations.find(({ operation }) => operation === 'create').replyToMessageId, undefined);
-  assert.equal(operations.find(({ operation }) => operation === 'file').replyToMessageId, undefined);
+  assert.equal(operations.every(({ channelId }) => channelId === message.channel_id), true);
+  assert.equal(operations.find(({ operation }) => operation === 'create').replyToMessageId, message.id);
+  assert.equal(operations.find(({ operation }) => operation === 'file').replyToMessageId, message.id);
 });
 
 test('Discord keeps image attachments in images and exposes ordinary attachments as files', async () => {
@@ -1307,7 +1156,7 @@ class FakeSocket {
   }
 }
 
-test('Discord runtime keeps one isolated Session per managed thread and reuses it without mentions', async () => {
+test('Discord runtime keeps one shared Session per guild channel and per native thread', async () => {
   const botId = '1234567890123456789';
   const parentChannelId = '222222222222222270';
   const unrelatedThreadId = '222222222222222271';
@@ -1326,15 +1175,9 @@ test('Discord runtime keeps one isolated Session per managed thread and reuses i
     async getChannel({ channelId }) {
       assert.fail(`cached channel expected, got API lookup for ${channelId}`);
     },
-    async startThreadFromMessage({ channelId, messageId, name }) {
-      starts.push({ channelId, messageId, name });
-      await new Promise((resolve) => setImmediate(resolve));
-      return {
-        id: messageId,
-        type: 11,
-        parent_id: channelId,
-        owner_id: botId,
-      };
+    async startThreadFromMessage({ channelId, messageId }) {
+      starts.push({ channelId, messageId });
+      assert.fail('a group mention must not open a new session thread');
     },
     async sendTyping({ channelId }) {
       deliveries.push({ operation: 'typing', channelId });
@@ -1419,12 +1262,11 @@ test('Discord runtime keeps one isolated Session per managed thread and reuses i
   socket.emit('message', { data: firstPacket });
   await eventually(() => runtime.status.messagesReplied === 1);
 
-  assert.equal(starts.length, 1);
-  assert.equal(sessions.has(`group:${parentChannelId}`), false);
-  assert.equal(sessions.get(`group:${firstMessage.id}`), 'session-1');
+  assert.equal(starts.length, 0);
+  assert.equal(sessions.get(`group:${parentChannelId}`), 'session-1');
   assert.deepEqual(asks, [{ sessionId: 'session-1', text: 'first task', files: 0 }]);
-  assert.equal(deliveries.every((entry) => entry.channelId === firstMessage.id), true);
-  assert.equal(deliveries.find((entry) => entry.operation === 'create').replyToMessageId, undefined);
+  assert.equal(deliveries.every((entry) => entry.channelId === parentChannelId), true);
+  assert.equal(deliveries.find((entry) => entry.operation === 'create').replyToMessageId, firstMessage.id);
 
   socket.emit('message', {
     data: JSON.stringify({
@@ -1433,11 +1275,11 @@ test('Discord runtime keeps one isolated Session per managed thread and reuses i
       s: 4,
       d: {
         id: '111111111111111171',
-        channel_id: firstMessage.id,
+        channel_id: parentChannelId,
         guild_id: '444444444444444444',
-        author: { id: '333333333333333330', bot: false },
-        mentions: [],
-        content: 'continue task',
+        author: { id: '333333333333333331', bot: false },
+        mentions: [{ id: botId }],
+        content: `<@${botId}> second task`,
         attachments: [{
           id: '555555555555555571',
           filename: 'notes.txt',
@@ -1449,36 +1291,14 @@ test('Discord runtime keeps one isolated Session per managed thread and reuses i
     }),
   });
   await eventually(() => runtime.status.messagesReplied === 2);
-  assert.deepEqual(asks[1], { sessionId: 'session-1', text: 'continue task', files: 1 });
+  assert.deepEqual(asks[1], { sessionId: 'session-1', text: 'second task', files: 1 },
+    'another member @ in the channel continues the shared channel Session');
 
-  const statusMessageId = '111111111111111179';
   socket.emit('message', {
     data: JSON.stringify({
       op: 0,
       t: 'MESSAGE_CREATE',
       s: 5,
-      d: {
-        id: statusMessageId,
-        channel_id: firstMessage.id,
-        guild_id: '444444444444444444',
-        author: { id: '333333333333333330', bot: false },
-        mentions: [],
-        content: '/status',
-      },
-    }),
-  });
-  await eventually(() => seen.has(statusMessageId));
-  assert.equal(asks.length, 2);
-  assert.equal(deliveries.some((entry) => entry.operation === 'create'
-    && entry.channelId === firstMessage.id
-    && entry.replyToMessageId === statusMessageId
-    && /连接正常/.test(entry.content)), true);
-
-  socket.emit('message', {
-    data: JSON.stringify({
-      op: 0,
-      t: 'MESSAGE_CREATE',
-      s: 6,
       d: {
         id: '111111111111111172',
         channel_id: unrelatedThreadId,
@@ -1497,7 +1317,7 @@ test('Discord runtime keeps one isolated Session per managed thread and reuses i
     data: JSON.stringify({
       op: 0,
       t: 'MESSAGE_CREATE',
-      s: 7,
+      s: 6,
       d: {
         id: '111111111111111173',
         channel_id: unrelatedThreadId,
@@ -1512,30 +1332,6 @@ test('Discord runtime keeps one isolated Session per managed thread and reuses i
   assert.equal(sessions.get(`group:${unrelatedThreadId}`), 'session-2');
   assert.deepEqual(asks[2], { sessionId: 'session-2', text: 'explicit thread task', files: 0 });
 
-  for (const [index, senderId] of ['333333333333333332', '333333333333333333'].entries()) {
-    socket.emit('message', {
-      data: JSON.stringify({
-        op: 0,
-        t: 'MESSAGE_CREATE',
-        s: 8 + index,
-        d: {
-          id: `11111111111111118${index}`,
-          channel_id: parentChannelId,
-          guild_id: '444444444444444444',
-          author: { id: senderId, bot: false },
-          mentions: [{ id: botId }],
-          content: `<@${botId}> user ${index}`,
-        },
-      }),
-    });
-  }
-  await eventually(() => runtime.status.messagesReplied === 5);
-  assert.equal(starts.length, 3);
-  assert.notEqual(
-    sessions.get('group:111111111111111180'),
-    sessions.get('group:111111111111111181'),
-  );
-  assert.equal(sessions.has(`group:${parentChannelId}`), false);
   await runtime.stop();
 
   runtime = createRuntime();
@@ -1548,12 +1344,7 @@ test('Discord runtime keeps one isolated Session per managed thread and reuses i
       d: {
         id: '444444444444444444',
         channels: [{ id: parentChannelId, type: 0 }],
-        threads: [{
-          id: firstMessage.id,
-          type: 11,
-          parent_id: parentChannelId,
-          owner_id: botId,
-        }],
+        threads: [],
       },
     }),
   });
@@ -1564,38 +1355,34 @@ test('Discord runtime keeps one isolated Session per managed thread and reuses i
       s: 21,
       d: {
         id: '111111111111111174',
-        channel_id: firstMessage.id,
+        channel_id: parentChannelId,
         guild_id: '444444444444444444',
         author: { id: '333333333333333330', bot: false },
-        mentions: [],
-        content: 'continue after restart',
+        mentions: [{ id: botId }],
+        content: `<@${botId}> continue after restart`,
       },
     }),
   });
   await eventually(() => runtime.status.messagesReplied === 1);
-  assert.deepEqual(asks[5], {
+  assert.deepEqual(asks[3], {
     sessionId: 'session-1',
     text: 'continue after restart',
     files: 0,
   });
-  assert.equal(starts.length, 3, 'restart must reuse the persisted bot-owned Thread');
-  assert.equal(sessions.get(`group:${firstMessage.id}`), 'session-1');
+  assert.equal(starts.length, 0, 'restart must not create threads either');
+  assert.equal(sessions.get(`group:${parentChannelId}`), 'session-1');
   await runtime.stop();
 });
 
-test('Discord captures context settings before asynchronous Thread routing and updates future messages live', async (t) => {
+test('Discord captures context settings before routing and updates future messages live', async (t) => {
   const botId = '1234567890123456789';
   const parentId = '222222222222222290';
-  const threadId = '111111111111111190';
-  const routingStarted = deferred();
-  const releaseRouting = deferred();
   const seen = new Set();
   const deliveries = [];
   const prompts = [];
   let socket;
   let reads = 0;
   let accessReads = 0;
-  let threadStarts = 0;
   let config = {
     group: {
       enabled: true,
@@ -1649,12 +1436,7 @@ test('Discord captures context settings before asynchronous Thread routing and u
       getCurrentUser: async () => ({ id: botId, bot: true }),
       getGatewayBot: async () => ({ url: 'wss://gateway.discord.gg' }),
       getChannel: async () => assert.fail('The channel is already in the gateway cache'),
-      startThreadFromMessage: async () => {
-        threadStarts += 1;
-        routingStarted.resolve();
-        await releaseRouting.promise;
-        return { id: threadId, type: 11, parent_id: parentId, owner_id: botId };
-      },
+      startThreadFromMessage: async () => assert.fail('a group mention must not open a new session thread'),
       sendTyping: async () => {},
       createMessage: async (request) => {
         deliveries.push(request);
@@ -1672,7 +1454,7 @@ test('Discord captures context settings before asynchronous Thread routing and u
     random: () => 0.5,
     logger: { warn() {}, error(...args) { assert.fail(args.join(' ')); } },
   });
-  t.after(async () => { releaseRouting.resolve(); await runtime.stop(); });
+  t.after(async () => { await runtime.stop(); });
   await runtime.start();
   socket.emit('message', { data: JSON.stringify({ op: 0, t: 'GUILD_CREATE', s: 2,
     d: { id: '444444444444444444', channels: [{ id: parentId, type: 0 }], threads: [] },
@@ -1680,35 +1462,23 @@ test('Discord captures context settings before asynchronous Thread routing and u
   socket.emit('message', { data: JSON.stringify({ op: 0, t: 'MESSAGE_CREATE', s: 3, d: {
     id: '111111111111111189', channel_id: parentId, guild_id: '444444444444444444',
     author: { id: '333333333333333332', bot: false },
-    mentions: [{ id: botId }], content: `<@${botId}> denied before Thread`,
+    mentions: [{ id: botId }], content: `<@${botId}> denied member`,
   } }) });
   await eventually(() => runtime.status.messagesRejected === 1);
-  assert.equal(threadStarts, 0, 'a denied member must not create a Discord Thread');
+  assert.equal(prompts.length, 0, 'a denied member never reaches the harness');
   socket.emit('message', { data: JSON.stringify({ op: 0, t: 'MESSAGE_CREATE', s: 4, d: {
     id: '111111111111111188', channel_id: parentId, guild_id: '444444444444444444',
     author: { id: '333333333333333334', bot: false },
     mentions: [{ id: botId }], content: `<@${botId}> /new`,
   } }) });
   await eventually(() => runtime.status.messagesRejected === 2);
-  assert.equal(threadStarts, 0, 'a command-denied member must not create a Discord Thread');
   assert.equal(deliveries.at(-1)?.channelId, parentId);
   assert.equal(deliveries.at(-1)?.content, COMMAND_PERMISSION_DENIED_MESSAGE);
-  socket.emit('message', { data: JSON.stringify({ op: 0, t: 'MESSAGE_CREATE', s: 3, d: {
-    id: threadId, channel_id: parentId, guild_id: '444444444444444444',
+  socket.emit('message', { data: JSON.stringify({ op: 0, t: 'MESSAGE_CREATE', s: 5, d: {
+    id: '111111111111111190', channel_id: parentId, guild_id: '444444444444444444',
     author: { id: '333333333333333333', bot: false, global_name: 'Global Name', username: 'username' },
     member: { nick: 'Group Nick' }, mentions: [{ id: botId }], content: `<@${botId}> first`,
   } }) });
-  await routingStarted.promise;
-  assert.equal(threadStarts, 1);
-  config = { ...config, group: { ...config.group, enabled: false } };
-  accessSettings = {
-    ...allowedAccessSettings,
-    group: {
-      ...allowedAccessSettings.group,
-      allowlist: { users: [] },
-    },
-  };
-  releaseRouting.resolve();
   await eventually(() => runtime.status.messagesReplied === 1);
   assert.match(prompts[0], /accepted before routing/);
   assert.deepEqual(JSON.parse(/^<dsh_im_source>(.*?)<\/dsh_im_source>/su.exec(prompts[0])[1]), {
@@ -1716,110 +1486,25 @@ test('Discord captures context settings before asynchronous Thread routing and u
     senderName: 'Group Nick', botId: 'discord_internal',
   });
   assert.equal(reads, 1, 'routing and Bridge share one accepted configuration read');
-  assert.equal(accessReads, 3,
-    'each source event reads access once and the Thread keeps its arrival decision');
+  assert.equal(accessReads, 3, 'each source event reads access once');
 
-  accessSettings = allowedAccessSettings;
-  socket.emit('message', { data: JSON.stringify({ op: 0, t: 'MESSAGE_CREATE', s: 4, d: {
-    id: '111111111111111191', channel_id: threadId, guild_id: '444444444444444444',
-    author: { id: '333333333333333333', bot: false }, content: 'second without enhancement',
+  config = { ...config, group: { ...config.group, enabled: false } };
+  accessSettings = {
+    ...allowedAccessSettings,
+    group: {
+      ...allowedAccessSettings.group,
+      allowlist: { users: [{ id: '333333333333333333', canExecuteCommands: true }] },
+    },
+  };
+  socket.emit('message', { data: JSON.stringify({ op: 0, t: 'MESSAGE_CREATE', s: 6, d: {
+    id: '111111111111111191', channel_id: parentId, guild_id: '444444444444444444',
+    author: { id: '333333333333333333', bot: false }, mentions: [{ id: botId }],
+    content: `<@${botId}> second without enhancement`,
   } }) });
   await eventually(() => runtime.status.messagesReplied === 2);
   assert.equal(prompts[1], 'second without enhancement');
   assert.equal(reads, 2);
-  assert.equal(accessReads, 4, 'the next managed-Thread event reads the latest policy once');
-});
-
-test('Discord runtime records one uncertain Thread result and suppresses Gateway replays', async () => {
-  const botId = '1234567890123456789';
-  const parentChannelId = '222222222222222290';
-  const messageId = '111111111111111190';
-  const seen = new Set();
-  const notices = [];
-  const errors = [];
-  let starts = 0;
-  let socket;
-  const runtime = new DiscordRuntime({
-    config: { botId: 'discord_test', platformId: botId, name: 'Harness Discord' },
-    token: TOKEN,
-    harness: {
-      ensureRunning: async () => true,
-      createSession: async () => assert.fail('uncertain routing must not create a Session'),
-      ask: async () => assert.fail('uncertain routing must not run a Prompt'),
-    },
-    state: {
-      hasSeen: (id) => seen.has(id),
-      async markSeen(id) { seen.add(id); },
-    },
-    createApi: () => ({
-      getCurrentUser: async () => ({ id: botId, bot: true }),
-      getGatewayBot: async () => ({ url: 'wss://gateway.discord.gg' }),
-      async startThreadFromMessage() {
-        starts += 1;
-        throw new TypeError('connection closed after dispatch');
-      },
-      async getChannel({ channelId }) {
-        assert.equal(channelId, messageId);
-        const error = new Error('Unknown Channel');
-        error.status = 404;
-        throw error;
-      },
-      async createMessage(options) {
-        notices.push(options);
-        return { id: '777777777777777790' };
-      },
-    }),
-    createWebSocket: () => {
-      socket = new FakeSocket();
-      queueMicrotask(() => socket.emit('message', {
-        data: JSON.stringify({ op: 10, d: { heartbeat_interval: 45_000 } }),
-      }));
-      return socket;
-    },
-    random: () => 0.5,
-    logger: { warn() {}, error(...args) { errors.push(args); } },
-  });
-  await runtime.start();
-  socket.emit('message', {
-    data: JSON.stringify({
-      op: 0,
-      t: 'GUILD_CREATE',
-      s: 2,
-      d: {
-        id: '444444444444444444',
-        channels: [{ id: parentChannelId, type: 0 }],
-        threads: [],
-      },
-    }),
-  });
-  const packet = {
-    op: 0,
-    t: 'MESSAGE_CREATE',
-    s: 3,
-    d: {
-      id: messageId,
-      channel_id: parentChannelId,
-      guild_id: '444444444444444444',
-      author: { id: '333333333333333333', bot: false },
-      mentions: [{ id: botId }],
-      content: `<@${botId}> uncertain task`,
-    },
-  };
-  socket.emit('message', { data: JSON.stringify(packet) });
-  socket.emit('message', { data: JSON.stringify(packet) });
-  await eventually(() => seen.has(messageId));
-  assert.equal(starts, 1);
-  assert.equal(notices.length, 1);
-  assert.match(notices[0].content, /结果暂时无法确认/);
-  assert.equal(runtime.status.messagesReceived, 0);
-  assert.equal(runtime.status.messagesReplied, 0);
-
-  socket.emit('message', { data: JSON.stringify({ ...packet, s: 4 }) });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(starts, 1);
-  assert.equal(notices.length, 1);
-  assert.ok(errors.length >= 1);
-  await runtime.stop();
+  assert.equal(accessReads, 4, 'the next event reads the latest policy once');
 });
 
 test('Discord runtime identifies on Gateway v10 and becomes ready', async () => {

@@ -603,6 +603,14 @@ class ModernHarnessApi {
       .catch((error) => {
         nativeError = error;
         if (!imAvailable) throw error;
+        // A timed question's foreground wait expired: ASK_TIMED_OUT must reach
+        // `askTimed` so it maps to the pending tool result and the turn
+        // continues. Swallowing it below would hold the waterfall open forever
+        // and defeat timed mode on IM-owned sessions — the same permanent IM
+        // block this adapter otherwise guards against. The race's finally
+        // retires the IM pending, so a later IM reply degrades to an ordinary
+        // message in a session that already moved on.
+        if (error?.code === 'ASK_TIMED_OUT') throw error;
         // A pure-IM session has no client connected, so the host rejects with
         // NO_PROVIDER — an expected state rather than a failure — and ASK_ABORTED
         // is this adapter's own retire signal below. Any other error is real, so

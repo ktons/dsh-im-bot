@@ -271,6 +271,23 @@ test('no binding and no native provider preserves NO_PROVIDER instead of hanging
   assert.equal(f.sent.length, 0);
 });
 
+test('a timed-out native wait rejects ASK_TIMED_OUT so a timed question can return pending', async (t) => {
+  const f = await fixture(t);
+  const q = f.ask();
+  await until(() => f.offers.length === 1);
+  q.native.reject(Object.assign(
+    new Error('ask_user_question timed out before the user answered'), { code: 'ASK_TIMED_OUT' },
+  ));
+  // The timeout must end the question instead of holding the waterfall open:
+  // askTimed maps this rejection to the pending tool result and the turn goes on.
+  await assert.rejects(q.result, { code: 'ASK_TIMED_OUT' });
+  assert.equal(q.turn.signal.aborted, false, 'the expiry ends the question, not the turn');
+  await assert.rejects(f.offers[0][1].respond({ ok: true,
+    value: { sessionId: 'bot-session', answer },
+  }), { code: 'interaction-not-pending' }, 'a late IM answer must not resurrect the retired question');
+  assert.equal(f.prompts.length, 0);
+});
+
 test('failed card and text delivery leaves desktop usable and clears the failed IM pending', async (t) => {
   const f = await fixture(t, { failCards: true, failText: true });
   const q = f.ask();

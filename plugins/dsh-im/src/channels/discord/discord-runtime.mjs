@@ -12,10 +12,7 @@ import { DiscordApi } from './discord-api.mjs';
 import { createDiscordBridgeStatus, DiscordHarnessBridge } from './discord-bridge.mjs';
 
 const DISCORD_GATEWAY_INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15);
-const THREAD_RECOVERY_TIMEOUT_MS = 5_000;
 const RECONNECT_DELAYS_MS = Object.freeze([1_000, 3_000, 5_000, 10_000, 30_000]);
-const GUILD_TEXT = 0;
-const GUILD_ANNOUNCEMENT = 5;
 const ANNOUNCEMENT_THREAD = 10;
 const PUBLIC_THREAD = 11;
 const PRIVATE_THREAD = 12;
@@ -76,20 +73,8 @@ function stripBotMention(text, botId) {
     .trim();
 }
 
-function cleanThreadName(message, botId) {
-  const name = stripBotMention(message?.content ?? '', botId).replace(/\s+/g, ' ').trim()
-    || 'DeepSeek Harness';
-  return [...name].slice(0, 100).join('');
-}
-
 function isThreadChannel(channel) {
   return THREAD_TYPES.has(Number(channel?.type));
-}
-
-function isThreadFromMessage(channel, message) {
-  return isThreadChannel(channel)
-    && String(channel?.id ?? '') === String(message?.id ?? '')
-    && String(channel?.parent_id ?? '') === String(message?.channel_id ?? '');
 }
 
 function rememberChannel(channel, callback) {
@@ -97,11 +82,7 @@ function rememberChannel(channel, callback) {
   return channel;
 }
 
-function withConversationRoute(normalized, channel, botId, {
-  fromSourceMessage = false,
-  fallback = null,
-  notice = null,
-} = {}) {
+function withConversationRoute(normalized, channel, botId) {
   const channelId = String(channel?.id ?? normalized.conversationId);
   const thread = isThreadChannel(channel);
   const managed = thread && String(channel?.owner_id ?? '') === String(botId);
@@ -113,55 +94,16 @@ function withConversationRoute(normalized, channel, botId, {
     requiresMention: thread ? !managed : normalized.kind === 'group',
     replyTarget: {
       channelId,
-      ...(!fromSourceMessage && normalized.replyTarget?.replyToMessageId
+      ...(normalized.replyTarget?.replyToMessageId
         ? { replyToMessageId: normalized.replyTarget.replyToMessageId }
         : {}),
-      ...(notice ? { notice } : {}),
     },
     connectionTestTarget: { channelId },
     conversationRoute: {
       peerId: parentId,
       ...(thread ? { threadId: channelId, managed } : {}),
-      ...(fallback ? { fallback } : {}),
     },
   };
-}
-
-function uncertainThreadCreate(error) {
-  const status = Number(error?.status);
-  return !Number.isInteger(status) || status >= 500;
-}
-
-function threadCreateUncertain(cause) {
-  const error = new Error('Discord Thread creation result is uncertain', { cause });
-  error.code = 'discord-thread-create-uncertain';
-  return error;
-}
-
-async function findCreatedThread(api, message, { signal, onChannel } = {}) {
-  try {
-    const channel = rememberChannel(await api.getChannel({
-      channelId: String(message.id),
-      signal,
-    }), onChannel);
-    return isThreadFromMessage(channel, message) ? channel : null;
-  } catch (error) {
-    if (error?.status === 404) return null;
-    throw error;
-  }
-}
-
-async function sendThreadUncertainNotice(api, normalized, signal) {
-  try {
-    await api.createMessage({
-      channelId: normalized.replyTarget.channelId,
-      replyToMessageId: normalized.replyTarget.replyToMessageId,
-      content: t('Thread 创建结果暂时无法确认。若已创建，请在对应 Thread 中重试；若未创建，请稍后重新 @机器人。'),
-      signal,
-    });
-  } catch (error) {
-    if (signal?.aborted) throw signal.reason ?? error;
-  }
 }
 
 function attachmentMediaType(attachment) {
@@ -368,57 +310,10 @@ export async function resolveDiscordMessageRoute(message, botId, {
     channelId: normalized.conversationId,
     signal,
   }), onChannel);
-  if (isThreadChannel(sourceChannel)) {
-    return withConversationRoute(normalized, sourceChannel, botId);
-  }
-  if (!normalized.addressed) return withConversationRoute(normalized, sourceChannel, botId);
-
-  const sourceType = Number(sourceChannel?.type);
-  if (sourceType !== GUILD_TEXT && sourceType !== GUILD_ANNOUNCEMENT) {
-    return withConversationRoute(normalized, sourceChannel, botId, {
-      fallback: 'unsupported-channel',
-      notice: '当前频道不支持自动创建 Thread，已直接在当前频道回复。',
-    });
-  }
-
-  signal?.throwIfAborted();
-  let created;
-  try {
-    created = rememberChannel(await api.startThreadFromMessage({
-      channelId: normalized.conversationId,
-      messageId: normalized.messageId,
-      name: cleanThreadName(message, botId),
-      signal,
-    }), onChannel);
-    if (!isThreadFromMessage(created, message)) {
-      throw new Error('Discord returned an invalid thread for the source message');
-    }
-  } catch (error) {
-    let recovered;
-    try {
-      recovered = await findCreatedThread(api, message, {
-        signal: AbortSignal.timeout(THREAD_RECOVERY_TIMEOUT_MS),
-        onChannel,
-      });
-    } catch (recoveryError) {
-      if (signal?.aborted) throw signal.reason ?? error;
-      await sendThreadUncertainNotice(api, normalized, signal);
-      throw threadCreateUncertain(recoveryError);
-    }
-    if (recovered) {
-      return withConversationRoute(normalized, recovered, botId, { fromSourceMessage: true });
-    }
-    if (signal?.aborted) throw signal.reason ?? error;
-    if (uncertainThreadCreate(error)) {
-      await sendThreadUncertainNotice(api, normalized, signal);
-      throw threadCreateUncertain(error);
-    }
-    return withConversationRoute(normalized, sourceChannel, botId, {
-      fallback: 'thread-create-failed',
-      notice: '无法创建 Thread，已直接在当前频道回复。',
-    });
-  }
-  return withConversationRoute(normalized, created, botId, { fromSourceMessage: true });
+  // 群聊默认不开新会话（2026-12-17 工作区裁决，与飞书“被 @ 时以话题方式回复”
+  // 同一取向）：@ 机器人不再自动建 Thread，回复固定落在消息所在的频道；
+  // 用户手动创建的 Thread 仍是独立会话（上方 isThreadChannel 分支）。
+  return withConversationRoute(normalized, sourceChannel, botId);
 }
 
 export class DiscordBotClient {
@@ -882,8 +777,8 @@ export class DiscordRuntime {
         hasFiles: preflight.files.length > 0,
       });
       if (!accessDecision.allowed) {
-        // Let the shared bridge apply its normal silent/command-denial behavior,
-        // but do so against the source channel before creating a Thread.
+        // Let the shared bridge apply its normal silent/command-denial behavior
+        // against the source channel before full route resolution.
         await bridge.accept(preflight, { accessDecision });
         return;
       }
@@ -907,21 +802,14 @@ export class DiscordRuntime {
         if (this.#routing.get(messageId) === route) this.#routing.delete(messageId);
       }).catch(() => undefined);
     }
-    try {
-      const normalized = await route.pendingRoute;
-      if (normalized) {
-        normalized.groupHistory = preflight?.groupHistory;
-        await bridge.accept(normalized, {
-          contextSnapshot: route.contextSnapshot,
-          busyMessageMode: route.busyMessageMode,
-          ...(accessDecision ? { accessDecision } : {}),
-        });
-      }
-    } catch (error) {
-      if (error?.code === 'discord-thread-create-uncertain') {
-        await this.#state.markSeen(messageId);
-      }
-      throw error;
+    const normalized = await route.pendingRoute;
+    if (normalized) {
+      normalized.groupHistory = preflight?.groupHistory;
+      await bridge.accept(normalized, {
+        contextSnapshot: route.contextSnapshot,
+        busyMessageMode: route.busyMessageMode,
+        ...(accessDecision ? { accessDecision } : {}),
+      });
     }
   }
 

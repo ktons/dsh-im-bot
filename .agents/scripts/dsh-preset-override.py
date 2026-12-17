@@ -39,26 +39,47 @@ def main():
 
     # The row is identified by its shape, not a fixed line number, so upstream
     # reordering the plugin list does not silently redirect the insertion.
-    idx = next((i for i in range(len(body) - 6)
+    subagent_idx = next((i for i in range(len(body) - 6)
                 if body[i] == "          - id: tool-subagent"
                 and body[i + 1] == "            name: '@deepseek-ai/dsh-tool-subagent'"
                 and body[i + 2] == "            config:"
                 and body[i + 6] == "              modelDiscovery: true"), None)
-    if idx is None:
+    if subagent_idx is None:
         sys.exit("tool-subagent row not found in the expected shape; upstream changed the preset — patch it by hand")
-    if any(line.strip() == "agentOptions:" for line in body[idx:idx + 7]):
+    if any(line.strip() == "agentOptions:" for line in body[subagent_idx:subagent_idx + 7]):
         sys.exit("tool-subagent already declares agentOptions; upstream changed the preset — patch it by hand")
 
-    body[idx + 7:idx + 7] = [
+    body[subagent_idx + 7:subagent_idx + 7] = [
         "              agentOptions:",
         f"                provider: {provider}",
         f"                model: {model}",
         f"                reasoningEffort: {effort}",
     ]
 
+    # Same shape-based injection for tool-ask-user: IM-owned sessions must not
+    # block forever on an unanswered question, so the preset row always carries
+    # the timed configuration (the dsh-im adapter forwards ASK_TIMED_OUT).
+    idx = next((i for i in range(len(body) - 2)
+                if body[i] == "      - id: tool-ask-user"
+                and body[i + 1] == "        name: '@deepseek-ai/dsh-tool-ask-user'"
+                and (i + 2 >= len(body) or body[i + 2].strip() != "config:")), None)
+    if idx is None:
+        sys.exit("tool-ask-user row not found in the expected shape; upstream changed the preset — patch it by hand")
+    if any(line.strip() == "mode: timed" for line in body[idx:idx + 2]):
+        sys.exit("tool-ask-user already declares a mode; upstream changed the preset — patch it by hand")
+    body[idx + 2:idx + 2] = [
+        "        config:",
+        "          # IM 会话没有桌面端盯屏，问答默认无限等待会把整个会话队列永久卡死。",
+        "          # timed 模式超时后返回 pending 让回合继续；超时错误由 dsh-im 放行",
+        "          #（ASK_TIMED_OUT），否则该适配器会吞掉超时、timed 等于没开。",
+        "          mode: timed",
+        "          timeout: 300",
+    ]
+
     with open(out, "w", encoding="utf-8") as f:
         f.write("\n".join(body) + "\n")
-    print(f"wrote {out}: {len(body)} lines (tool-subagent row at line {idx + 1})")
+    print(f"wrote {out}: {len(body)} lines (tool-subagent row at line {subagent_idx + 1},"
+          f" tool-ask-user row at line {idx + 1})")
 
 
 if __name__ == "__main__":
